@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Carrom Pool - Touch Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        body {
+            background: #1a0a00;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+
+        #scoreBoard {
+            display: flex;
+            justify-content: space-around;
+            width: 100%;
+            max-width: 420px;
+            padding: 8px;
+            color: white;
+            font-size: 14px;
+            background: rgba(0,0,0,0.5);
+            border-radius: 10px;
+            margin-bottom: 5px;
+        }
+
+        .player-score {
+            text-align: center;
+            padding: 5px 15px;
+            border-radius: 8px;
+            transition: all 0.3s;
+        }
+
+        .player-score.active {
+            background: rgba(255,215,0,0.3);
+            border: 2px solid gold;
+            transform: scale(1.05);
+        }
+
+        .player-score .name {
+            font-weight: bold;
+            font-size: 16px;
+        }
+
+        .player-score .score {
+            font-size: 22px;
+            font-weight: bold;
+        }
+
+        #p1Score .name { color: #ff6b6b; }
+        #p2Score .name { color: #4ecdc4; }
+
+        #gameCanvas {
+            border-radius: 10px;
+            box-shadow: 0 0 30px rgba(139, 69, 19, 0.8);
+        }
+
+        #message {
+            color: #ffd700;
+            font-size: 16px;
+            margin-top: 8px;
+            text-align: center;
+            min-height: 25px;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(255,215,0,0.5);
+        }
+
+        #resetBtn {
+            margin-top: 8px;
+            padding: 10px 30px;
+            font-size: 16px;
+            background: linear-gradient(145deg, #d4a437, #b8860b);
+            color: white;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+        }
+
+        #resetBtn:active {
+            transform: scale(0.95);
+        }
+
+        #powerBarContainer {
+            width: 100%;
+            max-width: 420px;
+            height: 20px;
+            background: #333;
+            border-radius: 10px;
+            margin-top: 5px;
+            overflow: hidden;
+            border: 2px solid #555;
+        }
+
+        #powerBar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #00ff00, #ffff00, #ff0000);
+            border-radius: 8px;
+            transition: width 0.05s;
+        }
+
+        .instructions {
+            color: #aaa;
+            font-size: 11px;
+            margin-top: 5px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div id="scoreBoard">
+        <div class="player-score active" id="p1Score">
+            <div class="name">🔴 Player 1</div>
+            <div>Black Coins</div>
+            <div class="score" id="s1">0</div>
+        </div>
+        <div class="player-score" id="p2Score">
+            <div class="name">🔵 Player 2</div>
+            <div>White Coins</div>
+            <div class="score" id="s2">0</div>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+    <div id="powerBarContainer"><div id="powerBar"></div></div>
+    <div id="message">🎯 Apna striker drag karke shoot karo!</div>
+    <button id="resetBtn" onclick="resetGame()">🔄 Naya Game</button>
+    <div class="instructions">👆 Striker ko touch karke drag karo | Neeche ya upar khisko aur chodo!</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const powerBarEl = document.getElementById('powerBar');
+        const messageEl = document.getElementById('message');
+
+        // Responsive canvas size
+        let SIZE = Math.min(window.innerWidth - 20, window.innerHeight - 200, 420);
+        canvas.width = SIZE;
+        canvas.height = SIZE;
+
+        const BOARD_PADDING = SIZE * 0.05;
+        const BOARD_SIZE = SIZE - BOARD_PADDING * 2;
+        const CENTER = SIZE / 2;
+        const POCKET_RADIUS = SIZE * 0.035;
+        const COIN_RADIUS = SIZE * 0.025;
+        const STRIKER_RADIUS = SIZE * 0.032;
+        const FRICTION = 0.985;
+        const MIN_SPEED = 0.1;
+        const MAX_POWER = SIZE * 0.04;
+
+        // Board boundaries
+        const BOARD_LEFT = BOARD_PADDING + COIN_RADIUS;
+        const BOARD_RIGHT = SIZE - BOARD_PADDING - COIN_RADIUS;
+        const BOARD_TOP = BOARD_PADDING + COIN_RADIUS;
+        const BOARD_BOTTOM = SIZE - BOARD_PADDING - COIN_RADIUS;
+
+        // Pockets
+        const pockets = [
+            { x: BOARD_PADDING + 5, y: BOARD_PADDING + 5 },
+            { x: SIZE - BOARD_PADDING - 5, y: BOARD_PADDING + 5 },
+            { x: BOARD_PADDING + 5, y: SIZE - BOARD_PADDING - 5 },
+            { x: SIZE - BOARD_PADDING - 5, y: SIZE - BOARD_PADDING - 5 }
+        ];
+
+        let coins = [];
+        let striker = null;
+        let currentPlayer = 1;
+        let scores = { 1: 0, 2: 0 };
+        let isDragging = false;
+        let dragStart = { x: 0, y: 0 };
+        let dragEnd = { x: 0, y: 0 };
+        let gameState = 'aiming'; // aiming, moving, gameover
+        let queenPocketed = false;
+        let queenCovered = false;
+        let strikerLine = 0; // 0 = bottom, 1 = top
+        let pocketedThisTurn = [];
+        let foulThisTurn = false;
+
+        class Disc {
+            constructor(x, y, radius, color, type) {
+                this.x = x;
+                this.y = y;
+                this.radius = radius;
+                this.color = color;
+                this.type = type; // 'black', 'white', 'queen', 'striker'
+                this.vx = 0;
+                this.vy = 0;
+                this.alive = true;
+                this.mass = type === 'striker' ? 1.5 : 1;
+            }
+
+            update() {
+                if (!this.alive) return;
+
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= FRICTION;
+                this.vy *= FRICTION;
+
+                if (Math.abs(this.vx) < MIN_SPEED) this.vx = 0;
+                if (Math.abs(this.vy) < MIN_SPEED) this.vy = 0;
+
+                // Wall collision
+                let bLeft = BOARD_PADDING + this.radius + 3;
+                let bRight = SIZE - BOARD_PADDING - this.radius - 3;
+                let bTop = BOARD_PADDING + this.radius + 3;
+                let bBottom = SIZE - BOARD_PADDING - this.radius - 3;
+
+                if (this.x <= bLeft) { this.x = bLeft; this.vx *= -0.7; }
+                if (this.x >= bRight) { this.x = bRight; this.vx *= -0.7; }
+                if (this.y <= bTop) { this.y = bTop; this.vy *= -0.7; }
+                if (this.y >= bBottom) { this.y = bBottom; this.vy *= -0.7; }
+
+                // Pocket check
+                for (let p of pockets) {
+                    let dx = this.x - p.x;
+                    let dy = this.y - p.y;
+                    let dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist < POCKET_RADIUS + this.radius * 0.3) {
+                        this.alive = false;
+                        this.vx = 0;
+                        this.vy = 0;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            draw() {
+                if (!this.alive) return;
+
+                ctx.save();
+                // Shadow
+                ctx.beginPath();
+                ctx.arc(this.x + 2, this.y + 2, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.fill();
+
+                // Main disc
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+
+                if (this.type === 'queen') {
+                    let grad = ctx.createRadialGradient(this.x - 3, this.y - 3, 1, this.x, this.y, this.radius);
+                    grad.addColorStop(0, '#ff4444');
+                    grad.addColorStop(0.5, '#cc0000');
+                    grad.addColorStop(1, '#880000');
+                    ctx.fillStyle = grad;
+                } else if (this.type === 'black') {
+                    let grad = ctx.createRadialGradient(this.x - 3, this.y - 3, 1, this.x, this.y, this.radius);
+                    grad.addColorStop(0, '#555');
+                    grad.addColorStop(0.5, '#222');
+                    grad.addColorStop(1, '#000');
+                    ctx.fillStyle = grad;
+                } else if (this.type === 'white') {
+                    let grad = ctx.createRadialGradient(this.x - 3, this.y - 3, 1, this.x, this.y, this.radius);
+                    grad.addColorStop(0, '#ffffff');
+                    grad.addColorStop(0.5, '#eeeecc');
+                    grad.addColorStop(1, '#ccccaa');
+                    ctx.fillStyle = grad;
+                } else {
+                    let grad = ctx.createRadialGradient(this.x - 3, this.y - 3, 1, this.x, this.y, this.radius);
+                    grad.addColorStop(0, '#ffee88');
+                    grad.addColorStop(0.5, '#ddbb44');
+                    grad.addColorStop(1, '#aa8800');
+                    ctx.fillStyle = grad;
+                }
+                ctx.fill();
+                ctx.strokeStyle = this.type === 'striker' ? '#ffcc00' : 'rgba(0,0,0,0.5)';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // Inner ring
+                if (this.type !== 'striker') {
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.radius * 0.5, 0, Math.PI * 2);
+                    ctx.strokeStyle = this.type === 'white' ? 'rgba(0,0,0,0.15)' : 'rgba(255,255,255,0.2)';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                } else {
+                    // Striker cross
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.radius * 0.4, 0, Math.PI * 2);
+                    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+
+            isMoving() {
+                return this.alive && (Math.abs(this.vx) > MIN_SPEED || Math.abs(this.vy) > MIN_SPEED);
+            }
+        }
+
+        function initCoins() {
+            coins = [];
+            let cx = CENTER;
+            let cy = CENTER;
+            let gap = COIN_RADIUS * 2.2;
+
+            // Queen at center
+            coins.push(new Disc(cx, cy, COIN_RADIUS, '#cc0000', 'queen'));
+
+            // Arrangement around center
+            let positions = [];
+            // Inner ring - 6 coins
+            for (let i = 0; i < 6; i++) {
+                let angle = (i * 60) * Math.PI / 180;
+                positions.push({
+                    x: cx + Math.cos(angle) * gap,
+                    y: cy + Math.sin(angle) * gap,
+                    type: i % 2 === 0 ? 'black' : 'white'
+                });
+            }
+            // Y pattern additional coins
+            let outerGap = gap * 1.8;
+            for (let i = 0; i < 6; i++) {
+                let angle = (i * 60 + 30) * Math.PI / 180;
+                positions.push({
+                    x: cx + Math.cos(angle) * outerGap,
+                    y: cy + Math.sin(angle) * outerGap,
+                    type: i % 2 === 0 ? 'white' : 'black'
+                });
+            }
+
+            // Ensure equal black and white
+            let blackCount = 0, whiteCount = 0;
+            for (let p of positions) {
+                if (p.type === 'black' && blackCount < 4) {
+                    coins.push(new Disc(p.x, p.y, COIN_RADIUS, '#111', 'black'));
+                    blackCount++;
+                } else if (p.type === 'white' && whiteCount < 4) {
+                    coins.push(new Disc(p.x, p.y, COIN_RADIUS, '#eee', 'white'));
+                    whiteCount++;
+                } else if (blackCount < 4) {
+                    coins.push(new Disc(p.x, p.y, COIN_RADIUS, '#111', 'black'));
+                    blackCount++;
+                } else if (whiteCount < 4) {
+                    coins.push(new Disc(p.x, p.y, COIN_RADIUS, '#eee', 'white'));
+                    whiteCount++;
+                }
+            }
+
+            // Fill remaining
+            let angle = 0;
+            while (blackCount < 4) {
+                angle += 45;
+                let r = gap * 1.5;
+                coins.push(new Disc(cx + Math.cos(angle * Math.PI/180) * r, cy + Math.sin(angle * Math.PI/180) * r, COIN_RADIUS, '#111', 'black'));
+                blackCount++;
+            }
+            while (whiteCount < 4) {
+                angle += 45;
+                let r = gap * 1.3;
+                coins.push(new Disc(cx + Math.cos(angle * Math.PI/180) * r, cy + Math.sin(angle * Math.PI/180) * r, COIN_RADIUS, '#eee', 'white'));
+                whiteCount++;
+            }
+        }
+
+        function createStriker() {
+            let sy = currentPlayer === 1 ? SIZE - BOARD_PADDING - SIZE * 0.12 : BOARD_PADDING + SIZE * 0.12;
+            striker = new Disc(CENTER, sy, STRIKER_RADIUS, '#ddbb44', 'striker');
+            striker.alive = true;
+            strikerLine = currentPlayer === 1 ? 0 : 1;
+        }
+
+        function initGame() {
+            coins = [];
+            let cx = CENTER;
+            let cy = CENTER;
+            let gap = COIN_RADIUS * 2.3;
+
+            // Queen
+            coins.push(new Disc(cx, cy, COIN_RADIUS + 1, '#cc0000', 'queen'));
+
+            // Circular arrangement
+            let types = ['black', 'white', 'black', 'white', 'black', 'white'];
+            for (let i = 0; i < 6; i++) {
+                let angle = (i * 60 + 30) * Math.PI / 180;
+                let color = types[i] === 'black' ? '#111' : '#eee';
+                coins.push(new Disc(cx + Math.cos(angle) * gap, cy + Math.sin(angle) * gap, COIN_RADIUS, color, types[i]));
+            }
+
+            // Outer ring
+            let types2 = ['white', 'black', 'white', 'black', 'white', 'black'];
+            for (let i = 0; i < 6; i++) {
+                let angle = (i * 60) * Math.PI / 180;
+                let color = types2[i] === 'black' ? '#111' : '#eee';
+                coins.push(new Disc(cx + Math.cos(angle) * gap * 1.9, cy + Math.sin(angle) * gap * 1.9, COIN_RADIUS, color, types2[i]));
+            }
+
+            // Extra coins to make it 9 black + 9 white (carrom has 9 each but let's do simpler 6+6=12 + queen)
+
+            currentPlayer = 1;
+            scores = { 1: 0, 2: 0 };
+            queenPocketed = false;
+            queenCovered = false;
+            gameState = 'aiming';
+            pocketedThisTurn = [];
+            foulThisTurn = false;
+
+            createStriker();
+            updateScoreUI();
+        }
+
+        function updateScoreUI() {
+            document.getElementById('s1').textContent = scores[1];
+            document.getElementById('s2').textContent = scores[2];
+            document.getElementById('p1Score').classList.toggle('active', currentPlayer === 1);
+            document.getElementById('p2Score').classList.toggle('active', currentPlayer === 2);
+        }
+
+        function drawBoard() {
+            // Board background (outer frame)
+            ctx.fillStyle = '#5c3310';
+            ctx.fillRect(0, 0, SIZE, SIZE);
+
+            // Inner board frame
+            let frameWidth = 8;
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(BOARD_PADDING - frameWidth, BOARD_PADDING - frameWidth, BOARD_SIZE + frameWidth * 2, BOARD_SIZE + frameWidth * 2);
+
+            // Playing surface
+            let grad = ctx.createRadialGradient(CENTER, CENTER, 0, CENTER, CENTER, BOARD_SIZE * 0.7);
+            grad.addColorStop(0, '#f5deb3');
+            grad.addColorStop(1, '#deb887');
+            ctx.fillStyle = grad;
+            ctx.fillRect(BOARD_PADDING, BOARD_PADDING, BOARD_SIZE, BOARD_SIZE);
+
+            // Board lines
+            ctx.strokeStyle = 'rgba(139, 69, 19, 0.3)';
+            ctx.lineWidth = 1.5;
+
+            // Diagonal lines to corners
+            ctx.beginPath();
+            ctx.moveTo(BOARD_PADDING, BOARD_PADDING);
+            ctx.lineTo(BOARD_PADDING + SIZE * 0.08, BOARD_PADDING + SIZE * 0.08);
+            ctx.moveTo(SIZE - BOARD_PADDING, BOARD_PADDING);
+            ctx.lineTo(SIZE - BOARD_PADDING - SIZE * 0.08, BOARD_PADDING + SIZE * 0.08);
+            ctx.moveTo(BOARD_PADDING, SIZE - BOARD_PADDING);
+            ctx.lineTo(BOARD_PADDING + SIZE * 0.08, SIZE - BOARD_PADDING - SIZE * 0.08);
+            ctx.moveTo(SIZE - BOARD_PADDING, SIZE - BOARD_PADDING);
+            ctx.lineTo(SIZE - BOARD_PADDING - SIZE * 0.08, SIZE - BOARD_PADDING - SIZE * 0.08);
+            ctx.stroke();
+
+            // Center circle
+            ctx.beginPath();
+            ctx.arc(CENTER, CENTER, SIZE * 0.08, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(139, 69, 19, 0.4)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Inner center circle
+            ctx.beginPath();
+            ctx.arc(CENTER, CENTER, SIZE * 0.04, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Striker lines
+            let strikerLineY1 = SIZE - BOARD_PADDING - SIZE * 0.12;
+            let strikerLineY2 = BOARD_PADDING + SIZE * 0.12;
+            let lineLeft = BOARD_PADDING + SIZE * 0.12;
+            let lineRight = SIZE - BOARD_PADDING - SIZE * 0.12;
+
+            ctx.strokeStyle = 'rgba(139, 69, 19, 0.5)';
+            ctx.lineWidth = 2;
+
+            // Bottom striker line
+            ctx.beginPath();
+            ctx.moveTo(lineLeft, strikerLineY1);
+            ctx.lineTo(lineRight, strikerLineY1);
+            ctx.stroke();
+
+            // Small circles at ends
+            ctx.beginPath();
+            ctx.arc(lineLeft, strikerLineY1, 5, 0, Math.PI * 2);
+            ctx.arc(lineRight, strikerLineY1, 5, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(139, 69, 19, 0.3)';
+            ctx.fill();
+            ctx.stroke();
+
+            // Top striker line
+            ctx.beginPath();
+            ctx.moveTo(lineLeft, strikerLineY2);
+            ctx.lineTo(lineRight, strikerLineY2);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(lineLeft, strikerLineY2, 5, 0, Math.PI * 2);
+            ctx.arc(lineRight, strikerLineY2, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Corner arrows / decorations
+            let arrowSize = SIZE * 0.06;
+            ctx.fillStyle = 'rgba(139, 69, 19, 0.2)';
+            // Decorative corner circles
+            let cornerOffset = BOARD_PADDING + SIZE * 0.1;
+            [
+                [cornerOffset, cornerOffset],
+                [SIZE - cornerOffset, cornerOffset],
+                [cornerOffset, SIZE - cornerOffset],
+                [SIZE - cornerOffset, SIZE - cornerOffset]
+            ].forEach(([cx, cy]) => {
+                ctx.beginPath();
+                ctx.arc(cx, cy, SIZE * 0.02, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw pockets
+            for (let p of pockets) {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, POCKET_RADIUS, 0, Math.PI * 2);
+                ctx.fillStyle = '#1a0a00';
+                ctx.fill();
+                ctx.strokeStyle = '#3a2a10';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // Pocket inner shadow
+                let pGrad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, POCKET_RADIUS);
+                pGrad.addColorStop(0, 'rgba(0,0,0,0.8)');
+                pGrad.addColorStop(1, 'rgba(0,0,0,0.3)');
+                ctx.fillStyle = pGrad;
+                ctx.fill();
+            }
+        }
+
+        function drawAimLine() {
+            if (gameState !== 'aiming' || !isDragging || !striker) return;
+
+            let dx = dragStart.x - dragEnd.x;
+            let dy = dragStart.y - dragEnd.y;
+            let power = Math.sqrt(dx * dx + dy * dy);
+            let maxLen = MAX_POWER * 15;
+
+            if (power < 5) return;
+
+            let angle = Math.atan2(dy, dx);
+            let lineLen = Math.min(power * 2, SIZE * 0.4);
+
+            // Aim line
+            ctx.save();
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = 'rgba(255, 0, 0, 0.6)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(striker.x, striker.y);
+            ctx.lineTo(striker.x + Math.cos(angle) * lineLen, striker.y + Math.sin(angle) * lineLen);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Arrow head
+            let arrowX = striker.x + Math.cos(angle) * lineLen;
+            let arrowY = striker.y + Math.sin(angle) * lineLen;
+            ctx.beginPath();
+            ctx.arc(arrowX, arrowY, 4, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 0, 0, 0.8)';
+            ctx.fill();
+
+            // Power indicator
+            let powerPercent = Math.min(power / (MAX_POWER * 8) * 100, 100);
+            powerBarEl.style.width = powerPercent + '%';
+
+            ctx.restore();
+        }
+
+        function checkCollisions() {
+            let allDiscs = [...coins.filter(c => c.alive), striker].filter(d => d && d.alive);
+
+            for (let i = 0; i < allDiscs.length; i++) {
+                for (let j = i + 1; j < allDiscs.length; j++) {
+                    let a = allDiscs[i];
+                    let b = allDiscs[j];
+
+                    let dx = b.x - a.x;
+                    let dy = b.y - a.y;
+                    let dist = Math.sqrt(dx * dx + dy * dy);
+                    let minDist = a.radius + b.radius;
+
+                    if (dist < minDist && dist > 0) {
+                        // Separate discs
+                        let overlap = minDist - dist;
+                        let nx = dx / dist;
+                        let ny = dy / dist;
+
+                        let totalMass = a.mass + b.mass;
+                        a.x -= nx * overlap * (b.mass / totalMass);
+                        a.y -= ny * overlap * (b.mass / totalMass);
+                        b.x += nx * overlap * (a.mass / totalMass);
+                        b.y += ny * overlap * (a.mass / totalMass);
+
+                        // Elastic collision
+                        let relVx = a.vx - b.vx;
+                        let relVy = a.vy - b.vy;
+                        let relVelDotNorm = relVx * nx + relVy * ny;
+
+                        if (relVelDotNorm > 0) {
+                            let restitution = 0.85;
+                            let impulse = (1 + restitution) * relVelDotNorm / totalMass;
+
+                            a.vx -= impulse * b.mass * nx;
+                            a.vy -= impulse * b.mass * ny;
+                            b.vx += impulse * a.mass * nx;
+                            b.vy += impulse * a.mass * ny;
+                        }
+                    }
+                }
+            }
+        }
+
+        function isAnyMoving() {
+            if (striker && striker.isMoving()) return true;
+            for (let c of coins) {
+                if (c.isMoving()) return true;
+            }
+            return false;
+        }
+
+        function handlePockets() {
+            pocketedThisTurn = [];
+            foulThisTurn = false;
+
+            // Check striker
+            if (striker && !striker.alive) {
+                foulThisTurn = true;
+                striker.alive = true;
+            }
+
+            // Check coins
+            for (let c of coins) {
+                if (!c.alive) {
+                    pocketedThisTurn.push(c.type);
+                }
+            }
+        }
+
+        function processTurnEnd() {
+            handlePockets();
+
+            let playerType = currentPlayer === 1 ? 'black' : 'white';
+            let gotOwn = false;
+
+            for (let type of pocketedThisTurn) {
+                if (type === playerType) {
+                    scores[currentPlayer]++;
+                    gotOwn = true;
+                } else if (type === 'queen') {
+                    queenPocketed = true;
+                } else if (type === 'black' || type === 'white') {
+                    scores[currentPlayer === 1 ? 2 : 1]++;
+                    if (!gotOwn) foulThisTurn = true;
+                }
+            }
+
+            // Queen cover check
+            if (queenPocketed && !queenCovered) {
+                if (gotOwn) {
+                    queenCovered = true;
+                    scores[currentPlayer] += 3;
+                    messageEl.textContent = '👑 Queen cover ho gayi! +3 points!';
+                } else {
+                    // Queen returns to center
+                    queenPocketed = false;
+                    let queenCoin = coins.find(c => c.type === 'queen');
+                    if (queenCoin) {
+                        queenCoin.alive = true;
+                        queenCoin.x = CENTER;
+                        queenCoin.y = CENTER;
+                        queenCoin.vx = 0;
+                        queenCoin.vy = 0;
+                    }
+                    messageEl.textContent = '👑 Queen cover nahi hui! Wapas center pe!';
+                }
+            }
+
+            if (foulThisTurn) {
+                messageEl.textContent = '⚠️ Foul! Striker pocket ho gaya!';
+                if (scores[currentPlayer] > 0) scores[currentPlayer]--;
+            }
+
+            // Check game over
+            let blackAlive = coins.filter(c => c.type === 'black' && c.alive).length;
+            let whiteAlive = coins.filter(c => c.type === 'white' && c.alive).length;
+
+            if (blackAlive === 0 || whiteAlive === 0) {
+                gameState = 'gameover';
+                let winner = scores[1] > scores[2] ? 'Player 1' : scores[2] > scores[1] ? 'Player 2' : 'Koi nahi';
+                messageEl.textContent = `🏆 Game Over! ${winner} jeeta! 🎉`;
+                updateScoreUI();
+                return;
+            }
+
+            // Switch turn
+            if (!gotOwn || foulThisTurn) {
+                currentPlayer = currentPlayer === 1 ? 2 : 1;
+            } else {
+                messageEl.textContent = '🎯 Bahut badhiya! Ek aur chance!';
+            }
+
+            updateScoreUI();
+            createStriker();
+            gameState = 'aiming';
+            powerBarEl.style.width = '0%';
+        }
+
+        function getEventPos(e) {
+            let rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+            if (e.touches) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            return {
+                x: (clientX - rect.left) * (canvas.width / rect.width),
+                y: (clientY - rect.top) * (canvas.height / rect.height)
+            };
+        }
+
+        function handleStart(e) {
+            e.preventDefault();
+            if (gameState !== 'aiming' || !striker) return;
+
+            let pos = getEventPos(e);
+            let dx = pos.x - striker.x;
+            let dy = pos.y - striker.y;
+            let dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < STRIKER_RADIUS * 3) {
+                isDragging = true;
+                dragStart = { x: pos.x, y: pos.y };
+                dragEnd = { x: pos.x, y: pos.y };
+            }
+        }
+
+        function handleMove(e) {
+            e.preventDefault();
+            if (!isDragging || gameState !== 'aiming') return;
+
+            let pos = getEventPos(e);
+            dragEnd = { x: pos.x, y: pos.y };
+
+            // Move striker along its line
+            let strikerLineLeft = BOARD_PADDING + SIZE * 0.12;
+            let strikerLineRight = SIZE - BOARD_PADDING - SIZE * 0.12;
+
+            // Allow horizontal movement
+            let newX = striker.x + (pos.x - dragStart.x) * 0.3;
+            newX = Math.max(strikerLineLeft, Math.min(strikerLineRight, newX));
+            //striker.x = newX;
+        }
+
+        function handleEnd(e) {
+            e.preventDefault();
+            if (!isDragging || gameState !== 'aiming') return;
+
+            isDragging = false;
+
+            let dx = dragStart.x - dragEnd.x;
+            let dy = dragStart.y - dragEnd.y;
+            let power = Math.sqrt(dx * dx + dy * dy);
+
+            if (power > 10) {
+                let maxP = MAX_POWER;
+                let factor = Math.min(power / 80, 1) * maxP;
+
+                let angle = Math.atan2(dy, dx);
+                striker.vx = Math.cos(angle) * factor;
+                striker.vy = Math.sin(angle) * factor;
+
+                gameState = 'moving';
+                if (!foulThisTurn) {
+                    messageEl.textContent = currentPlayer === 1 ? '🔴 Player 1 ka shot...' : '🔵 Player 2 ka shot...';
+                }
+            }
+
+            powerBarEl.style.width = '0%';
+        }
+
+        // Striker position control - separate touch for moving striker
+        let strikerDragging = false;
+
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            if (gameState !== 'aiming' || !striker) return;
+
+            let pos = getEventPos(e);
+            let dx = pos.x - striker.x;
+            let dy = pos.y - striker.y;
+            let dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < STRIKER_RADIUS * 4) {
+                isDragging = true;
+                dragStart = { x: pos.x, y: pos.y };
+                dragEnd = { x: pos.x, y: pos.y };
+            }
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            if (!isDragging || gameState !== 'aiming' || !striker) return;
+
+            let pos = getEventPos(e);
+            dragEnd = { x: pos.x, y: pos.y };
+
+            // Move striker horizontally based on touch
+            let strikerLineLeft = BOARD_PADDING + STRIKER_RADIUS + 10;
+            let strikerLineRight = SIZE - BOARD_PADDING - STRIKER_RADIUS - 10;
+            
+            let newX = pos.x;
+            newX = Math.max(strikerLineLeft, Math.min(strikerLineRight, newX));
+            striker.x = newX;
+        });
+
+        canvas.addEventListener('touchend', handleEnd);
+
+        // Mouse events for desktop testing
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameState !== 'aiming' || !striker) return;
+            let pos = getEventPos(e);
+            let dx = pos.x - striker.x;
+            let dy = pos.y - striker.y;
+            let dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist < STRIKER_RADIUS * 4) {
+                isDragging = true;
+                dragStart = { x: pos.x, y: pos.y };
+                dragEnd = { x: pos.x, y: pos.y };
+            }
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDragging || gameState !== 'aiming' || !striker) return;
+            let pos = getEventPos(e);
+            dragEnd = { x: pos.x, y: pos.y };
+
+            let strikerLineLeft = BOARD_PADDING + STRIKER_RADIUS + 10;
+            let strikerLineRight = SIZE - BOARD_PADDING - STRIKER_RADIUS - 10;
+            let newX = pos.x;
+            newX = Math.max(strikerLineLeft, Math.min(strikerLineRight, newX));
+            striker.x = newX;
+        });
+
+        canvas.addEventListener('mouseup', handleEnd);
+
+        let movingTimer = 0;
+
+        function gameLoop() {
+            ctx.clearRect(0, 0, SIZE, SIZE);
+
+            drawBoard();
+
+            // Update physics
+            if (gameState === 'moving') {
+                checkCollisions();
+
+                for (let c of coins) {
+                    if (c.alive) c.update();
+                }
+                if (striker && striker.alive) striker.update();
+
+                if (!isAnyMoving()) {
+                    movingTimer++;
+                    if (movingTimer > 15) {
+                        movingTimer = 0;
+                        processTurnEnd();
+                    }
+                } else {
+                    movingTimer = 0;
+                }
+            }
+
+            // Draw coins
+            for (let c of coins) {
+                c.draw();
+            }
+
+            // Draw striker
+            if (striker) striker.draw();
+
+            // Draw aim line
+            drawAimLine();
+
+            // Draw turn indicator arrow
+            if (gameState === 'aiming' && striker && !isDragging) {
+                ctx.save();
+                ctx.globalAlpha = 0.5 + Math.sin(Date.now() / 300) * 0.3;
+                ctx.fillStyle = '#ffd700';
+                ctx.font = `${SIZE * 0.05}px Arial`;
+                ctx.textAlign = 'center';
+                let arrowY = currentPlayer === 1 ? striker.y + STRIKER_RADIUS + 20 : striker.y - STRIKER_RADIUS - 20;
+                ctx.fillText(currentPlayer === 1 ? '👆 Drag & Shoot' : '👇 Drag & Shoot', CENTER, arrowY);
+                ctx.restore();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resetGame() {
+            initGame();
+            messageEl.textContent = '🎯 Striker ko touch karke drag karo!';
+        }
+
+        // Initialize
+        initGame();
+        gameLoop();
+    </script>
+</body>
+</html>
